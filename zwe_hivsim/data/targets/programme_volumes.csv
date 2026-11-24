@@ -1,0 +1,8 @@
+year,indicator,value,source
+2024,hiv_tests,1460000,PEPFAR HTS_TST 2024 (Tram et al. 2026)
+2024,new_diagnoses,57305,PEPFAR HTS_TST_POS 2024 (Tram et al. 2026)
+2024,n_vmmc,114769,PEPFAR VMMC_CIRC 2024 (Tram et al. 2026)
+2024,n_on_prep,72473,"PEPFAR PrEP_CURR, end-2024 (Tram et al. 2026)"
+2024,n_on_art,1214535,PEPFAR TX_CURR Q4 2024 (amfAR factsheet)
+2025,n_on_art,1211326,PEPFAR TX_CURR Q4 2025 (amfAR factsheet)
+2025,n_on_art,1230298,"UNDP-Global Fund 2025 report, national end-2025"
