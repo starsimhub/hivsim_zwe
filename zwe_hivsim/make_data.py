@@ -130,33 +130,19 @@ def emod_nchooser(event_name):
 
 
 def make_art():
-    """Number on ART, all ages: the ingest form (adults, 2004-2017) then national totals 2023-2025.
+    """Adults on ART by sex, 2004-2017: a calibration target, not an input.
 
-    The ingest form's OnART counts are adults 15+ by sex (Obs-OnART). Children
-    are added as CHILD_SHARE of the total, an assumption with no source behind
-    it (no children-on-ART series was looked up). 2018-2022 are
-    interpolated between 2017 and the 2023 total. After the last data year, the
-    model holds the proportion of PLHIV on ART fixed (interventions.make_art).
+    In EMOD the number on ART comes out of the care cascade (testing, staging,
+    linkage, dropout and re-engagement in the campaign), and the ingest form's
+    Obs-OnART counts are what the calibration fits it to. The port does the
+    same (interventions.ARTCascade), so there is no ART input file. Later
+    national and PEPFAR counts are reference points on the dashboards only
+    (make_targets, programme_volumes.csv).
     """
     print('ART')
-    CHILD_SHARE = 0.065
     onart = ingest_obs('Obs-OnART', 'n_art')
-    adults = onart.groupby('year').n_art.sum()
-    adults = adults.reindex(range(2004, 2018)).interpolate()  # 2015 is missing in the ingest form
-    total = (adults / (1 - CHILD_SHARE)).round()
-    later = pd.Series({
-        2023: 1_226_400,  # UNDP-Global Fund Zimbabwe annual report 2024: people on ART, end-2023
-        2024: 1_214_535,  # amfAR PEPFAR 2025 factsheet: TX_CURR Q4 2024, all reporting facilities
-    })
-    n_art = pd.concat([pd.Series({2003: 0}), total, later]).sort_index()
-    n_art = n_art.reindex(range(2003, 2025)).interpolate().round()
-    # The counts are at the end of each year (UNAIDS and PEPFAR TX_CURR Q4 are; the ingest
-    # form's are taken to be), so each is placed at 1 January of the next year: 'year' in
-    # n_art.csv is a point in time, which is how sti.ART interpolates it.
-    save(pd.DataFrame(dict(year=n_art.index + 1, n_art=n_art.values)), OUT / 'n_art.csv')
-
-    # Adults on ART by sex: a calibration target (the total is an input, so this tests the sex
-    # split). 'year' is the data year; targets.py compares it with the model at year + 1.
+    # 'year' is the data year; the counts are taken to be at the end of it, so targets.py compares
+    # each with the model at year + 1. 2015 is missing in the ingest form.
     save(onart[onart.year <= 2017], TARGETS / 'onart_by_sex.csv')
     return
 
@@ -316,6 +302,7 @@ def make_targets():
         dict(year=2024, indicator='new_diagnoses', value=57_305, source='PEPFAR HTS_TST_POS 2024 (Tram et al. 2026)'),
         dict(year=2024, indicator='n_vmmc', value=114_769, source='PEPFAR VMMC_CIRC 2024 (Tram et al. 2026)'),
         dict(year=2024, indicator='n_on_prep', value=72_473, source='PEPFAR PrEP_CURR, end-2024 (Tram et al. 2026)'),
+        dict(year=2023, indicator='n_on_art', value=1_226_400, source='UNDP-Global Fund 2024 report, national end-2023'),
         dict(year=2024, indicator='n_on_art', value=1_214_535, source='PEPFAR TX_CURR Q4 2024 (amfAR factsheet)'),
         dict(year=2025, indicator='n_on_art', value=1_211_326, source='PEPFAR TX_CURR Q4 2025 (amfAR factsheet)'),
         dict(year=2025, indicator='n_on_art', value=1_230_298, source='UNDP-Global Fund 2025 report, national end-2025'),

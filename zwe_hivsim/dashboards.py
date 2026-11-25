@@ -296,17 +296,20 @@ def cascade_909090(res, pdf, uncal):
 
 
 def interventions(res, pdf, uncal):
-    n_art = pd.read_csv(DATA / 'n_art.csv')
     onart = tg.load('onart_by_sex')
     prog = tg.load('programme_volumes')
 
     # ART
     fig, axes = plt.subplots(2, 2, figsize=(11, 8.5))
     ax = axes[0, 0]
-    scenario_lines(ax, res, col('hiv.on_art'), SEX_COLOR['both'], 'Model (1 January)', start=2000)
-    ax.plot(n_art.year, n_art.n_art, 'o', color=INK, ms=4, label='Input: n_art.csv (end of previous year)')
-    for t in prog[prog.indicator == 'n_on_art'].itertuples():
-        ax.plot(t.year + 1, t.value, 'D', color=MUTED, ms=5, mfc='white')
+    scenario_lines(ax, res, col('hiv.on_art'), SEX_COLOR['both'], 'Model, all ages (1 January)', start=2000)
+    scenario_lines(ax, res, lambda df: tg.casc(df, 'n_on_art', 'both', 15, 100), INK, 'Model, adults 15+', start=2000)
+    tot = onart.groupby('year').n_art.sum()
+    ax.errorbar(tot.index + 1.0, tot.values, yerr=0.2 * tot.values, fmt='o', color=INK, ms=4, elinewidth=1, capsize=2,
+                label='Ingest form, adults 15+ (target via sex split)')
+    for i, t in enumerate(prog[prog.indicator == 'n_on_art'].itertuples()):
+        ax.plot(t.year + 1, t.value, 'D', color=MUTED, ms=5, mfc='white',
+                label='National / PEPFAR TX_CURR, all ages (reference)' if i == 0 else None)
     ax.set(title='Number on ART (all ages)', xlim=(2000, 2036))
     millions(ax)
     ax.legend(fontsize=7, loc='upper left')
@@ -334,9 +337,9 @@ def interventions(res, pdf, uncal):
     ax.legend(fontsize=7)
     for a in axes.flat:
         mark_change(a)
-    page(pdf, fig, 'Treatment', 'ART numbers are an input to the end of 2024 (sti.ART fills them from the diagnosed, lowest CD4 first); '
-         'from 2026 the model\'s own end-2025 proportion of PLHIV on ART is held. The sex split and coverage are outputs. '
-         'Diamonds: PEPFAR TX_CURR Q4 2024/2025 and the 2025 national total.', uncal)
+    page(pdf, fig, 'Treatment', 'The number on ART is an output of the care cascade (EMOD\'s staging, linkage, dropout and '
+         're-engagement), fitted to the ingest form\'s adults on ART by sex, 2004-2017 (+/-20%). Diamonds (not fitted): '
+         'national end-2023 and end-2025 (UNDP-Global Fund) and PEPFAR TX_CURR Q4 2024/2025.', uncal)
 
     # VMMC and circumcision
     vm = pd.read_csv(DATA / 'vmmc_annual.csv')
@@ -392,10 +395,10 @@ def interventions(res, pdf, uncal):
     millions(ax)
     ax.legend(fontsize=7)
     ax = axes[1, 0]
-    tests = lambda df: sum(df.set_index('time')[f'{n}.new_tests'] for n in ('testing_f', 'testing_m', 'testing_symptomatic', 'testing_anc'))
-    scenario_lines(ax, res, tests, SEX_COLOR['both'], 'Model (tests of undiagnosed people)', start=2000)
+    scenario_lines(ax, res, tg.tests, SEX_COLOR['both'], 'Model (tests of undiagnosed people)', start=2000)
     t = prog[prog.indicator == 'hiv_tests'].iloc[0]
     ax.plot(t.year + 0.5, t.value, 'D', color=INK, mfc='white', label='PEPFAR 2024 (PEPFAR-supported only)')
+    ax.axhline(tg.TESTS_FLOOR, color=MUTED, ls=':', lw=1, label=f'Calibration floor, 2024 ({tg.TESTS_FLOOR / 1e6:.2f}M)')
     ax.set(title='HIV tests per year', xlim=(2000, 2036))
     millions(ax)
     ax.legend(fontsize=7)

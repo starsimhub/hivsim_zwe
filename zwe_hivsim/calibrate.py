@@ -3,9 +3,11 @@
 Fits the parameters in model.BOUNDS to the targets in targets.py (DHS 2005-06,
 2010-11 and 2015 and ZIMPHIA 2015-16 prevalence by age and sex; ZIMPHIA
 2015-16 incidence; adults on ART by sex 2004-2017; population by age and sex
-in 2010), with ZIMPHIA 2020 held out. The programme inputs (ART numbers,
-VMMC, PrEP, testing ramps) are fixed. Targets end in 2017, before any
-scenario differs, so baseline and baseline_2025 share the calibrated values.
+in 2010; at least 1.36M HIV tests in 2024), with ZIMPHIA 2020 held out.
+The number on ART is an output of the care cascade, as in EMOD; the
+programme inputs (VMMC, PrEP, the cascade's fixed parameters) are fixed.
+Targets end in 2024, before any scenario differs, so baseline and
+baseline_2025 share the calibrated values.
 
 Search: optuna TPE (multivariate), BATCH trials at a time in parallel, each on
 SEEDS seeds (scored on the seed-mean of each output), the starting values in
@@ -35,7 +37,7 @@ import targets as tg
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / 'results' / 'calibration'
-STOP = 2019  # The last target is adults on ART at the end of 2017 (compared at 2018.0)
+STOP = 2025  # Through 2024: the last fitted target is the 2024 HIV-test floor
 NAMES = list(model.BOUNDS)
 
 
@@ -88,7 +90,7 @@ def main():
         best = min(records, key=lambda d: d['loss'])
         print(f"trials {len(study.trials):4d}  {time.time() - t0:6.0f}s  best loss {best['loss']:.2f} "
               f"(prev {best['loss_prevalence']:.2f}, onart {best['loss_onart']:.2f}, pop {best['loss_population']:.2f}, "
-              f"inc {best['loss_incidence']:.2f}; prevalence MAE {best['mae_prev_fit']:.3f})", flush=True)
+              f"inc {best['loss_incidence']:.2f}, tests {best['loss_tests']:.2f}; prevalence MAE {best['mae_prev_fit']:.3f})", flush=True)
         pd.DataFrame(records).to_csv(out / 'search.csv', index=False)  # Saved as it goes
     search = pd.DataFrame(records)
 
@@ -112,7 +114,7 @@ def main():
         sc.savejson(model.CALIBRATED, result)
         print(f'Wrote {model.CALIBRATED.relative_to(HERE)}')
     with pd.option_context('display.width', 250, 'display.float_format', '{:.4g}'.format):
-        cols = NAMES + ['loss', 'loss_prevalence', 'loss_onart', 'loss_population', 'loss_incidence',
+        cols = NAMES + ['loss', 'loss_prevalence', 'loss_onart', 'loss_population', 'loss_incidence', 'loss_tests',
                         'mae_prev_fit', 'n_within_ci_fit', 'mae_prev_holdout']
         print('\nFinal re-runs (pid 19999 = starting values):')
         print(fin.sort_values('loss')[['pid'] + cols].to_string(index=False))

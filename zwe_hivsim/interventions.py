@@ -37,10 +37,11 @@ DATA = Path(__file__).resolve().parent / 'data'
 #            performed rose 2%, so it is the yield (targeted, community
 #            testing) that fell; the model represents this as less testing of
 #            undiagnosed people.
-#   art:     -0.3%, the change in TX_CURR Q4 2024 -> Q4 2025 (1,214,535 ->
-#            1,211,326), applied to the proportion on ART from 2026 (the end of
-#            2025). New initiations fell 8% and returns to treatment 30%, but
-#            the number on treatment barely moved.
+#   art_link:   -8%, the fall in new ART initiations; multiplies linkage of
+#               the newly diagnosed and of pre-ART patients (ARTCascade).
+#   art_return: -30%, the fall in returns to treatment; multiplies the return
+#               of people who stopped ART. (TX_CURR Q4 2024 -> Q4 2025 barely
+#               moved, 1,214,535 -> 1,211,326, which the dashboards show.)
 # Not represented: early infant testing (-18%; the model has no infant
 # testing), ANC (-2% HIV-positive pregnant women seen), and prevention
 # programmes without a model counterpart (condom programming, DREAMS-type
@@ -48,7 +49,7 @@ DATA = Path(__file__).resolve().parent / 'data'
 CHANGE_YEAR = 2025
 SCENARIOS = {
     'baseline': dict(),
-    'baseline_2025': dict(prep=0.716, vmmc=0.0, testing=0.913, art=0.997),
+    'baseline_2025': dict(prep=0.716, vmmc=0.0, testing=0.913, art_link=0.92, art_return=0.70),
 }
 
 
@@ -64,6 +65,17 @@ def logistic(t, lo, hi, mid, rate):
 
 
 # %% Testing
+
+def testing_curves(pars, changes):
+    """Years, and annual general-population (women's) and symptomatic test probabilities (see make_testing)."""
+    years = np.arange(1990, 2041, 0.25)
+    boost = np.where(years >= 2016.5, pars['test_boost_2016'], 1.0)
+    mult = scenario_multiplier(changes, 'testing', years)
+    gp = logistic(years, 0, pars['test_max'], pars['test_mid'], 1.0) * boost * mult
+    sym = logistic(years, 0.25, 0.55, 2000, 0.5)
+    sym = np.where(years >= 2016.5, 1 - (1 - sym) * 0.5, sym) * mult
+    return years, gp, sym
+
 
 def make_testing(pars, changes):
     """General-population, symptomatic and ANC testing, from the EMOD campaign's ramps.
@@ -83,12 +95,7 @@ def make_testing(pars, changes):
     ANC (EMOD "ANC/PMTCT: Uptake of Diagnostic Testing at ANC": max 0.915, mid
       2006, rate 0.7136, per pregnancy): pregnant women in their first 13 weeks.
     """
-    years = np.arange(1990, 2041, 0.25)
-    boost = np.where(years >= 2016.5, pars['test_boost_2016'], 1.0)
-    mult = scenario_multiplier(changes, 'testing', years)
-    gp = logistic(years, 0, pars['test_max'], pars['test_mid'], 1.0) * boost * mult
-    sym = logistic(years, 0.25, 0.55, 2000, 0.5)
-    sym = np.where(years >= 2016.5, 1 - (1 - sym) * 0.5, sym) * mult
+    years, gp, sym = testing_curves(pars, changes)
 
     def undiagnosed(sim):
         return ~sim.diseases.hiv.diagnosed & ~sim.diseases.hiv.on_art
@@ -120,62 +127,164 @@ def make_testing(pars, changes):
 
 # %% ART and viral suppression
 
-class ARTHoldCoverage(sti.ART):
-    """sti.ART forced to numbers on ART until `hold_year`, then holding the proportion of PLHIV on ART.
+class ARTCascade(sti.ART):
+    """EMOD's care cascade after diagnosis: staging, linkage, pre-ART, ART, dropout and re-engagement.
 
-    At `hold_year` the model's own coverage (on ART / PLHIV) is recorded and
-    held from then on, times `multiplier`. Switching to a fixed proportion
-    instead (e.g. 94%) would make ART jump whenever the model's PLHIV differs
-    from the real ~1.3 million; holding the model's own value keeps it
-    continuous.
+    No coverage target: the number on ART is an output, as in EMOD, where it
+    is a calibration target (ingest form Obs-OnART) and not an input. Each
+    step, in order (EMOD campaign_ZWE_MIHPSA_2023.json event names in quotes):
+
+    1. Dropout. Time on ART is exponential, mean 20 years (hiv.dur_on_art;
+       "OnART: state 2", 7,300 days). Of those who stop, 25% are lost for good
+       and 75% return to testing ("OnART: state 4"). From 2016 the lost go
+       straight back on ART ("Consider not lost forever (after 2016?)"), and
+       from mid-2016 half of the others do ("Consider not dropping").
+    2. The newly diagnosed. Before mid-2016: 90% proceed to staging
+       ("ARTStaging: state 1"); if eligible they link to ART with probability
+       0.95 / (1 + exp(-(t - 2004))) ("LinkingToART"), if not to pre-ART with
+       0.757 -> 0.959, mid 2006.8 ("LinkingToPreART"). Those who do neither
+       return to testing. From mid-2016 all start at once ("Consider
+       immediate ART (after 2016?)").
+    3. Pre-ART. 25% lost to follow-up every 182 days, back to testing
+       ("OnPreART: state 1"); start ART once eligible ("OnPreART: state 4").
+    4. Back in testing: diagnosed people not on ART who are not lost for good
+       or in pre-ART are retested at the general-population test rate for
+       their sex (`retest`; EMOD sends them back into the HCT uptake loop),
+       then staged and linked as in 2.
+
+    Eligibility ("ARTStaging: state 4/6", HIVARTStagingByCD4Diagnostic): CD4
+    below 200 from 2002, 350 from 2010, 500 from 2013; pregnant women from
+    2013; children under 5, and under 15 from 2013; everyone from 2016.
+
+    EMOD's delay to initiation (Weibull, ~2 months for 90%) is left out. From
+    CHANGE_YEAR, linkage of the newly diagnosed and of pre-ART patients is
+    multiplied by `link_mult`, and the return of people who stopped ART by
+    `return_mult` (the scenario's 'art_link' and 'art_return').
+
+    Args:
+        retest (tuple): (years, annual test probability for women, for men)
+        link_mult, return_mult (float): scenario multipliers from CHANGE_YEAR
     """
+    CD4_THRESHOLDS = ((2002, 200), (2010, 350), (2013, 500))
 
-    def __init__(self, hold_year, multiplier=1.0, **kwargs):
-        super().__init__(**kwargs)
-        self.hold_year = hold_year
-        self.multiplier = multiplier
-        self.p_held = None
+    def __init__(self, retest, link_mult=1.0, return_mult=1.0, **kwargs):
+        super().__init__(art_initiation=ss.bernoulli(p=1.0), **kwargs)  # This class decides who starts
+        self.define_pars(**{f'u_{k}': ss.random() for k in ('drop', 'back', 'dx', 'ltfu', 'pre', 'retest')})
+        self.define_states(
+            ss.BoolState('lost', label='Lost to care for good'),
+            ss.BoolState('in_preart', label='In pre-ART care'),
+        )
+        self.retest = retest
+        self.link_mult = link_mult
+        self.return_mult = return_mult
         return
 
+    @staticmethod
+    def pick(dist, uids, p):
+        """The uids whose uniform draw from `dist` is below p (a scalar or one value per uid)."""
+        if len(uids) == 0:
+            return uids
+        return uids[dist.rvs(uids) < p]
+
+    def eligible(self, year):
+        """Who is eligible for ART in `year` (EMOD's CD4, pregnancy and age criteria)."""
+        sim, hiv = self.sim, self.sim.diseases.hiv
+        if year >= 2016:
+            return sim.people.alive
+        thr = 200
+        for y, v in self.CD4_THRESHOLDS:
+            if year >= y:
+                thr = v
+        age = sim.people.age
+        elig = (hiv.cd4 < thr) | (age < (15 if year >= 2013 else 5))
+        if year >= 2013:
+            elig = elig | sim.demographics.pregnancy.P
+        return elig
+
     def step(self):
-        if self.p_held is None and self.t.now('year') >= self.hold_year:
-            hiv = self.sim.diseases.hiv
-            self.p_held = hiv.on_art.count() / max(hiv.infected.count(), 1)
-            n = len(self.coverage)
-            self.coverage = self.coverage.copy()
-            self.coverage[self.ti:] = min(self.p_held * self.multiplier, 1.0)
-            self.coverage_format = np.array(['n'] * self.ti + ['p'] * (n - self.ti))
+        sim, hiv = self.sim, self.sim.diseases.hiv
+        year = self.t.now('year')
+        after = year >= CHANGE_YEAR
+        link_mult = self.link_mult if after else 1.0
+        return_mult = self.return_mult if after else 1.0
+        treat_all = year >= 2016.5
+        p_link = float(logistic(year, 0, 0.95, 2004, 1))
+        p_preart = float(logistic(year, 0.7572, 0.9591, 2006.83, 1))
+        elig = self.eligible(year)
+        starting = []
+
+        # 1. Dropout, and immediate return from 2016
+        stopping = (hiv.on_art & (hiv.ti_stop_art <= self.ti)).uids
+        if len(stopping):
+            hiv.stop_art(stopping)
+            lost_branch = self.pars.u_drop.rvs(stopping) < 0.25
+            u = self.pars.u_back.rvs(stopping)
+            back = ((lost_branch & (u < return_mult) & (year >= 2016))
+                    | (~lost_branch & (u < 0.5 * return_mult) & treat_all))
+            if year < 2016:
+                self.lost[stopping[lost_branch]] = True
+            starting.append(stopping[back])
+
+        # 2. The newly diagnosed (HIVTest scheduled them to start this step; this class decides instead)
+        newly = ((hiv.ti_diagnosed == self.ti) & ~hiv.on_art).uids
+        hiv.ti_art[newly] = np.nan
+        if treat_all:
+            starting.append(self.pick(self.pars.u_dx, newly, link_mult))
+        elif len(newly):
+            u = self.pars.u_dx.rvs(newly)
+            e = elig[newly]
+            starting.append(newly[e & (u < 0.9 * p_link * link_mult)])
+            self.in_preart[newly[~e & (u < 0.9 * p_preart)]] = True
+
+        # 3. Pre-ART: loss to follow-up, and starting once eligible
+        pre = (self.in_preart & hiv.diagnosed & ~hiv.on_art).uids
+        ltfu = self.pick(self.pars.u_ltfu, pre, 1 - 0.75 ** (self.t.dt_year / 0.5))
+        self.in_preart[ltfu] = False
+        pre = pre.remove(ltfu)
+        start_pre = self.pick(self.pars.u_pre, pre[elig[pre]], link_mult)
+        self.in_preart[start_pre] = False
+        starting.append(start_pre)
+
+        # 4. Back in testing: retested at the general-population rate, then staged and linked
+        handled = np.concatenate([newly, stopping, pre])
+        pool = (hiv.diagnosed & ~hiv.on_art & ~self.lost & ~self.in_preart).uids
+        pool = pool[~np.isin(pool, handled)]
+        if len(pool):
+            yrs, p_f, p_m = self.retest
+            annual = np.where(sim.people.female[pool], np.interp(year, yrs, p_f), np.interp(year, yrs, p_m))
+            p_test = 1 - (1 - annual) ** self.t.dt_year
+            mult = np.where(hiv.art_naive[pool], link_mult, return_mult)
+            u = self.pars.u_retest.rvs(pool)
+            if treat_all:
+                starting.append(pool[u < p_test * mult])
+            else:
+                e = elig[pool]
+                starting.append(pool[e & (u < p_test * 0.9 * p_link * mult)])
+                self.in_preart[pool[~e & (u < p_test * 0.9 * p_preart)]] = True
+
+        starting = ss.uids(np.unique(np.concatenate(starting))) if starting else ss.uids()
+        self.in_preart[starting] = False
+        hiv.ti_art[starting] = self.ti  # sti.ART.step starts everyone scheduled for this step
         return super().step()
 
 
-def make_art(changes, use_zimphia2020=False):
-    """Number on ART (data/n_art.csv, to the end of 2024), then the proportion of PLHIV on ART held.
+def make_art(pars, changes, use_zimphia2020=False):
+    """ART from EMOD's cascade (ARTCascade), with viral suppression among those on ART.
 
-    data/n_art.csv's last point is 1 January 2025 (TX_CURR Q4 2024). That
-    number is held through 2025; from 2026 the model's own proportion of PLHIV
-    on ART at that point is held (ARTHoldCoverage), times the scenario's 'art'
-    multiplier.
-
-    sti.ART fills the target from diagnosed people, lowest CD4 count first, so
-    pre-2016 CD4 eligibility is respected implicitly. 90% of the diagnosed are
-    willing to start (EMOD ARTStaging state 1: 90% link, 10% lost).
-
-    Viral suppression among those on ART (a stock target, re-applied each
-    step): an assumed 80% when ART began, rising to ZIMPHIA 2015-16 (Table
-    10.3.B, ages 15-64: men 82.5%, women 87.0%) and held flat after. ZIMPHIA
-    2020 (Table 9.1.B: 89.0%, 91.0%) is the hold-out, so it is not an input
-    unless use_zimphia2020=True.
+    Viral suppression (a stock target, re-applied each step): an assumed 80%
+    when ART began, rising to ZIMPHIA 2015-16 (Table 10.3.B, ages 15-64: men
+    82.5%, women 87.0%) and held flat after. ZIMPHIA 2020 (Table 9.1.B: 89.0%,
+    91.0%) is the hold-out, so it is not an input unless use_zimphia2020=True.
     """
-    n = pd.read_csv(DATA / 'n_art.csv').set_index('year')[['n_art']]
-    hold_year = n.index.max() + 1
-
+    years, gp, _ = testing_curves(pars, changes)
     vls_points = {2004: (0.80, 0.80), 2016.2: (0.825, 0.870)}
     if use_zimphia2020:
         vls_points[2020.1] = (0.890, 0.910)
     vls = pd.DataFrame([dict(Year=y, AgeBin='[0,100)', Gender=g, p_vls=v)
                         for y, (m, f) in vls_points.items() for g, v in (('m', m), ('f', f))])
-    return ARTHoldCoverage(hold_year=hold_year, multiplier=float(scenario_multiplier(changes, 'art', [hold_year])[0]),
-                           coverage=n, vls_coverage=vls, art_initiation=ss.bernoulli(p=0.9))
+    return ARTCascade(retest=(years, np.clip(gp, 0, 1), np.clip(gp * pars['rel_test_m'], 0, 1)),
+                      link_mult=changes.get('art_link', 1.0), return_mult=changes.get('art_return', 1.0),
+                      vls_coverage=vls)
 
 
 # %% VMMC
@@ -187,8 +296,11 @@ class AnnualVMMC(ss.Intervention):
     (NChooser "program VMMCs") and PEPFAR report procedures per year, a flow,
     so this circumcises a given number per year instead, like EMOD: each year's
     count (national, divided by pop_scale) is spread evenly over its steps, to
-    uncircumcised HIV-negative males aged 10-24, chosen at random (by a
-    per-agent willingness, drawn once).
+    uncircumcised HIV-negative males aged 10-49, chosen at random (by a
+    per-agent willingness, drawn once). EMOD's campaign used ages 10-24 (its
+    Age_Ranges_Years Max 25), a known error in that model (project README goal
+    1.1.9) that left no medically circumcised men over ~30, where ZIMPHIA finds
+    6-12%; 49 is the upper age of ZIMPHIA's circumcision tables used here.
 
     Traditional circumcision: each male is circumcised traditionally with
     probability p_traditional, decided once when he enters the model (EMOD: at
@@ -201,7 +313,7 @@ class AnnualVMMC(ss.Intervention):
         p_traditional (float): lifetime probability of traditional circumcision
     """
 
-    def __init__(self, annual_n, age_range=(10, 25), p_traditional=0.03, **kwargs):
+    def __init__(self, annual_n, age_range=(10, 50), p_traditional=0.03, **kwargs):
         super().__init__(name=kwargs.pop('name', 'vmmc'), **kwargs)
         self.define_pars(p_traditional=ss.bernoulli(p=p_traditional))
         self.define_states(
@@ -380,7 +492,7 @@ def make_interventions(pars, scenario='baseline', use_zimphia2020=False):
     """The interventions, in order: testing before ART (so the newly diagnosed can start that step), PMTCT after ART."""
     changes = SCENARIOS[scenario]
     return make_testing(pars, changes) + [
-        make_art(changes, use_zimphia2020=use_zimphia2020),
+        make_art(pars, changes, use_zimphia2020=use_zimphia2020),
         PMTCT(),
         make_vmmc(changes),
         make_prep(changes),

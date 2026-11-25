@@ -9,7 +9,11 @@ between the annual values placed at year + 0.5.
 Channels and weights follow the EMOD calibration ingest form (Analyzers
 sheet): prevalence 0.75, number on ART 0.10, population 0.10, incidence 0.05.
 Within a channel each target's squared z-score is averaged; the loss is the
-weighted sum. ZIMPHIA 2020 is never fitted (holdout); the 90-90-90 and
+weighted sum. One more channel, 'tests', is a one-sided floor: HIV tests in
+2024 should not fall below TESTS_FLOOR (project README goal 1.1.12: PEPFAR's
+1.46M tests in 2024 count PEPFAR-supported sites only, so they are a lower
+bound on national testing; the floor is 1.36M). It adds nothing at or above
+the floor. ZIMPHIA 2020 is never fitted (holdout); the 90-90-90 and
 circumcision are reported but not fitted.
 """
 
@@ -19,12 +23,15 @@ import numpy as np
 import pandas as pd
 
 TARGETS = Path(__file__).resolve().parent / 'data' / 'targets'
-WEIGHTS = dict(prevalence=0.75, onart=0.10, population=0.10, incidence=0.05)
+WEIGHTS = dict(prevalence=0.75, onart=0.10, population=0.10, incidence=0.05, tests=0.10)
 DISC_STRATUM = 0.02  # Model-discrepancy allowance added to the survey SE, 5-year prevalence strata
 DISC_AGG = 0.01      # ... aggregates (e.g. 15-49)
 DISC_INC = 0.05      # ... incidence, in percentage points
 REL_SD_ONART = 0.10  # Ingest form: OnART two_sigma = 20% of the count
 REL_SD_POP = 0.05    # Population, 2010 by sex and 5-year age 0-64 (WPP 2024)
+TESTS_FLOOR = 1_360_000  # HIV tests in 2024, lower bound (README goal 1.1.12)
+REL_SD_TESTS = 0.05      # z = shortfall / (5% of the floor)
+TEST_MODULES = ('testing_f', 'testing_m', 'testing_symptomatic', 'testing_anc')
 
 
 def load(name):
@@ -68,6 +75,12 @@ def cascade(df, indicator, sex, lo, hi):
 def circumcision(df, kind, lo, hi):
     """Share of men circumcised, kind 'medical' or 'traditional'."""
     return casc(df, f'n_circ_{kind}', 'm', lo, hi) / pop(df, 'm', lo, hi)
+
+
+def tests(df):
+    """HIV tests per year, all testing modules (general population, symptomatic, ANC)."""
+    d = df.set_index('time')
+    return sum(d[f'{n}.new_tests'] for n in TEST_MODULES)
 
 
 def at(series, t):
@@ -131,15 +144,29 @@ def compare(df):
             data=t.pop, lb=t.pop * (1 - 2 * REL_SD_POP), ub=t.pop * (1 + 2 * REL_SD_POP),
             model=at(pop(df, t.sex, t.age_low, t.age_low + 5), 2010.5), sigma=REL_SD_POP * t.pop, fit=True)
 
-    out = pd.DataFrame(rows)
-    out['z'] = (out.model - out.data) / out.sigma
-    return out
+    # HIV tests in 2024: a floor, not a point target
+    n_tests = tests(df)
+    if 2024 in n_tests.index:
+        add(channel='tests', survey='Floor (README goal 1.1.12)', year=2024.5, sex='both', age='all',
+            data=TESTS_FLOOR, lb=TESTS_FLOOR, ub=np.nan, model=float(n_tests.loc[2024]),
+            sigma=REL_SD_TESTS * TESTS_FLOOR, fit=True)
+
+    return zscores(pd.DataFrame(rows))
+
+
+def zscores(table):
+    """Add z = (model - data) / sigma; for the one-sided 'tests' floor, 0 at or above it."""
+    table['z'] = (table.model - table.data) / table.sigma
+    above = (table.channel == 'tests') & (table.model >= table.data)
+    table.loc[above, 'z'] = 0.0
+    return table
 
 
 def score(table):
     """Loss and diagnostics from a compare() table (or the mean of several seeds' tables)."""
     fit = table[table.fit]
-    r = {f'loss_{c}': float(np.mean(np.square(fit[fit.channel == c].z))) for c in WEIGHTS}
+    r = {f'loss_{c}': float(np.mean(np.square(fit[fit.channel == c].z))) if (fit.channel == c).any() else 0.0
+         for c in WEIGHTS}
     r['loss'] = sum(WEIGHTS[c] * r[f'loss_{c}'] for c in WEIGHTS)
     strata = table[(table.channel == 'prevalence') & table.age.str.match(r'^\d+-\d+$')]
     strata = strata[strata.age.map(lambda a: int(a.split('-')[1]) - int(a.split('-')[0]) == 4)]
@@ -154,5 +181,4 @@ def mean_table(tables):
     """Average the model column of several seeds' compare() tables (identical rows)."""
     out = tables[0].copy()
     out['model'] = np.mean([t.model.values for t in tables], axis=0)
-    out['z'] = (out.model - out.data) / out.sigma
-    return out
+    return zscores(out)

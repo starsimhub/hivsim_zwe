@@ -127,6 +127,7 @@ def make_hiv(p):
         rel_sus_age=[(15, 25, 'f', p['s_f_young']), (25, 50, 'f', 1.0), (15, 50, 'm', 1.0)],
         eff_condom=0.8,  # EMOD Condom_Transmission_Blocking_Probability
         rel_trans_falling=ss.normal(4.5, 0.5),  # EMOD AIDS_Stage_Infectivity_Multiplier (stisim: 8). Acute 5.3 and 1.7 months match EMOD already
+        dur_on_art=ss.expon(ss.years(20)),  # EMOD "OnART: state 2": time to dropout exponential, 7,300 days (stisim: lognormal, mean 3 years)
         init_prev_data=pd.read_csv(DATA / 'init_prev_hiv.csv'),
         rel_init_prev=p['rel_init_prev'],
     )
