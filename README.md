@@ -13,8 +13,9 @@
       7. Simulate through 2035. For now, scale such that it runs on this laptop - local optuna with 200-500 tirals, 20-50k agents scaled to Zimbabwe's census data
       8. With the calibrated model, we should see HIV incidence and prevalence peak and begin to decrease somewhere between 2000 and 2010; the interventions that drive this should be expansion of testing, ART enrollment, and condom use. Hold off on adjusting behavior over time.
       9. The 10-24yr age gap in VMMC for EMOD is a known error; repair this before the calibration.
-      10. Interpolating gaps in ART and PrEP is also acceptable
-      11. Testing frequency in EMOD is an emergent property, not something that is calibrated directly. If PEPFAR reported 1.46M cases, it is okay to tune down the testing frequency to be closer to that.
+      10. Interpolating gaps in PrEPwatch data is acceptable
+      11. ART distribution from 2004-2017 is a calibration target in the calibration_ingest_form - it is not a distribution quota described by the campaign file. The model should build the treatment cascade such that it meets the targets ART distribution levels from the ingest form.
+      12. Testing frequency in EMOD is an emergent property, not something that is calibrated directly. If PEPFAR reported 1.46M cases, it is okay to tune down the testing frequency to be closer to that. But also that should be seen as a lower bound, continue to calibrate testing parameters but just don't go lower than 1.36M
    2. Give me a version of the calibration called baseline_2025 in addition to a "normal" baseline calibration. The difference between baseline_2025 and the normal baseline is that baseline_2025 accounts for the changes from the ZWE_2025_factsheet.pdf - decreases in PrEP, VMMC, ART, etc. These changes are very likely real and not included anywhere else in the configuration files. So let's have two versions of the model, one where the projections follow pre-2025 trends, and one which accounts for what happened to PEPFAR in 2025.
       1. VMMC should decrease by 100%, as reported.
    3. Resulting model files should go in zwe_policy_demo/zwe_hivsim
