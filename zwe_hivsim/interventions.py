@@ -29,10 +29,9 @@ DATA = Path(__file__).resolve().parent / 'data'
 #   prep:    PrEP initiations, -28% over all facility categories (-34.0k at
 #            continuous facilities, -27%; -73, -25% intermittent; -3.2k, -73%
 #            dropped; +148 new).
-#   vmmc:    -48%, from PEPFAR VMMC expenditure (-$7.6M, -48%). The reported
-#            VMMCs fell 100%, but PEPFAR stopped collecting VMMC data in 2025
-#            while some funding continued, so the reported drop is partly a
-#            reporting artefact. Set to 0 for the reported -100%.
+#   vmmc:    -100%, the reported fall in PEPFAR VMMCs (project README, goal
+#            1.2.1). PEPFAR stopped collecting VMMC data in 2025 while VMMC
+#            expenditure fell 48% (-$7.6M), so 0.52 is the alternative.
 #   testing: -9%, the fall in new diagnoses (-5.0k of 57,305: -2.4k at
 #            continuous facilities, -2.4k community, -0.3k dropped). Tests
 #            performed rose 2%, so it is the yield (targeted, community
@@ -49,7 +48,7 @@ DATA = Path(__file__).resolve().parent / 'data'
 CHANGE_YEAR = 2025
 SCENARIOS = {
     'baseline': dict(),
-    'baseline_2025': dict(prep=0.716, vmmc=0.52, testing=0.913, art=0.997),
+    'baseline_2025': dict(prep=0.716, vmmc=0.0, testing=0.913, art=0.997),
 }
 
 

@@ -133,8 +133,8 @@ def make_art():
     """Number on ART, all ages: the ingest form (adults, 2004-2017) then national totals 2023-2025.
 
     The ingest form's OnART counts are adults 15+ by sex (Obs-OnART). Children
-    are added as CHILD_SHARE of the total, an assumption (UNAIDS puts children at
-    roughly 5-8% of people on ART in Zimbabwe over this period). 2018-2022 are
+    are added as CHILD_SHARE of the total, an assumption with no source behind
+    it (no children-on-ART series was looked up). 2018-2022 are
     interpolated between 2017 and the 2023 total. After the last data year, the
     model holds the proportion of PLHIV on ART fixed (interventions.make_art).
     """

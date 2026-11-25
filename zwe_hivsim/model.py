@@ -56,7 +56,8 @@ PARS = dict(
     age_gap_shift=0.0,     # Years added to stisim's mean partner age gaps
     # Testing (EMOD HCT uptake ramp; see interventions.make_testing)
     test_max=0.25,         # EMOD "HCT Uptake Post Debut Max" (calibrated by EMOD, 0.5). Mapped to an annual test probability,
-                           # 0.5 gives ~7M tests a year by 2024 against PEPFAR's 1.46M (HTS_TST), so the start is 0.25 (~2-3M)
+                           # 0.5 gives ~7M tests a year by 2024 against PEPFAR's 1.46M (HTS_TST, PEPFAR-supported tests only;
+                           # no national total found), so the start is 0.25 (~2-3M). The project README allows tuning toward 1.46M
     test_mid=2010.4,       # EMOD "HCT Uptake Post Debut Mid" (calibrated by EMOD, 2010.4)
     test_boost_2016=1.5,   # EMOD "Consider increased testing uptake (after 2016?)": an assumption, EMOD re-offers uptake
     rel_test_m=0.7,        # Men's testing relative to women's (EMOD: 1, with ANC on top for women)
