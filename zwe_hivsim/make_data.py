@@ -258,35 +258,23 @@ def make_prep():
 
 
 def make_condoms():
-    """Condom use per act by risk-group pairing, from EMOD's per-relationship-type sigmoids.
+    """EMOD's condom-use curves by relationship type, Min + (Max - Min) / (1 + exp(-Rate (t - Mid))).
 
-    EMOD sets condom use by relationship type, Min + (Max - Min) / (1 + exp(-Rate (t - Mid))),
-    with Max/Mid/Rate calibrated (the best-likelihood row of resampled_parameter_sets.csv) and
-    COMMERCIAL fixed in PFA_Overlay.json. StructuredSexual sets it by the partners' risk groups,
-    so each pairing takes the curve of the relationship type it mostly forms:
-    low-low (0,0) -> MARITAL; pairs of low/medium -> INFORMAL; any high-risk partner -> TRANSITORY;
-    sex work -> COMMERCIAL.
+    MARITAL, INFORMAL and TRANSITORY: Max/Mid/Rate calibrated by EMOD (the
+    best-likelihood row of resampled_parameter_sets.csv); COMMERCIAL fixed in
+    PFA_Overlay.json. model.condom_data turns these into condom use per act by
+    risk-group pairing (StructuredSexual's keys), replacing Max and Mid of the
+    first three with the calibrated values in model.PARS.
     """
     print('Condoms')
     p = pd.read_csv(EMOD / 'resampled_parameter_sets.csv')
     best = p.loc[p.likelihood.idxmax()]
-    curves = {
-        'MARITAL': (0, best['Mrtl Condom Max'], best['Mrtl Condom Mid'], best['Mrtl Condom Rate']),
-        'INFORMAL': (0, best['Infrml Condoms Max'], best['Infrml Condom Mid'], best['Infrml Condom Rate']),
-        'TRANSITORY': (0, best['Trns Condoms Max'], best['Trns Condom Mid'], best['Trns Condom Rate']),
-        'COMMERCIAL': (0.5, 0.85, 1999.5, 1.0),
-    }
-    pairs = {'(0,0)': 'MARITAL', '(0,1)': 'INFORMAL', '(1,0)': 'INFORMAL', '(1,1)': 'INFORMAL',
-             '(0,2)': 'TRANSITORY', '(2,0)': 'TRANSITORY', '(1,2)': 'TRANSITORY', '(2,1)': 'TRANSITORY',
-             '(2,2)': 'TRANSITORY', '(fsw,client)': 'COMMERCIAL'}
-    years = np.arange(START_YEAR, 2041)
-    rows = []
-    for pair, rel in pairs.items():
-        lo, hi, mid, rate = curves[rel]
-        rows.append(dict(partnership=pair, **{str(y): round(lo + (hi - lo) / (1 + np.exp(-rate * (y - mid))), 4) for y in years}))
-    save(pd.DataFrame(rows), OUT / 'condom_use.csv')
+    rows = [dict(type='MARITAL', lo=0, hi=best['Mrtl Condom Max'], mid=best['Mrtl Condom Mid'], rate=best['Mrtl Condom Rate']),
+            dict(type='INFORMAL', lo=0, hi=best['Infrml Condoms Max'], mid=best['Infrml Condom Mid'], rate=best['Infrml Condom Rate']),
+            dict(type='TRANSITORY', lo=0, hi=best['Trns Condoms Max'], mid=best['Trns Condom Mid'], rate=best['Trns Condom Rate']),
+            dict(type='COMMERCIAL', lo=0.5, hi=0.85, mid=1999.5, rate=1.0)]
+    save(pd.DataFrame(rows).round(4), OUT / 'condom_curves.csv')
     return
-
 
 def make_init_prev():
     """HIV prevalence at the 1980 start, by risk group, sex and sex work (scaled in calibration by rel_init_prev).

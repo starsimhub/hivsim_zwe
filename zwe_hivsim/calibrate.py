@@ -78,6 +78,9 @@ def main():
     study = optuna.create_study(direction='minimize', sampler=optuna.samplers.TPESampler(
         seed=20261124, multivariate=True, constant_liar=True, n_startup_trials=min(40, a.trials)))
     study.enqueue_trial({k: model.PARS[k] for k in NAMES})
+    if model.CALIBRATED.exists():  # Also start from the previous calibration (parameters new since then at PARS)
+        prev = model.load_pars()
+        study.enqueue_trial({k: min(max(prev[k], model.BOUNDS[k][0]), model.BOUNDS[k][1]) for k in NAMES})
     records = []
     while len(study.trials) < a.trials:
         trials = [study.ask() for _ in range(min(batch, a.trials - len(study.trials)))]

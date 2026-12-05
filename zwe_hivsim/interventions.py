@@ -146,12 +146,12 @@ class ARTCascade(sti.ART):
        0.757 -> 0.959, mid 2006.8 ("LinkingToPreART"). Those who do neither
        return to testing. From mid-2016 all start at once ("Consider
        immediate ART (after 2016?)").
-    3. Pre-ART. 25% lost to follow-up every 182 days, back to testing
-       ("OnPreART: state 1"); start ART once eligible ("OnPreART: state 4").
+    3. Pre-ART. `preart_ltfu` (EMOD 25%) lost to follow-up every 182 days, back
+       to testing ("OnPreART: state 1"); start ART once eligible ("OnPreART: state 4").
     4. Back in testing: diagnosed people not on ART who are not lost for good
        or in pre-ART are retested at the general-population test rate for
        their sex (`retest`; EMOD sends them back into the HCT uptake loop),
-       then staged and linked as in 2.
+       times `rel_retest` before mid-2016 (EMOD 1), then staged and linked as in 2.
 
     Eligibility ("ARTStaging: state 4/6", HIVARTStagingByCD4Diagnostic): CD4
     below 200 from 2002, 350 from 2010, 500 from 2013; pregnant women from
@@ -164,11 +164,13 @@ class ARTCascade(sti.ART):
 
     Args:
         retest (tuple): (years, annual test probability for women, for men)
+        preart_ltfu (float): probability of loss to follow-up from pre-ART per 182 days
+        rel_retest (float): multiplier on the retest rate of diagnosed people out of care, before mid-2016
         link_mult, return_mult (float): scenario multipliers from CHANGE_YEAR
     """
     CD4_THRESHOLDS = ((2002, 200), (2010, 350), (2013, 500))
 
-    def __init__(self, retest, link_mult=1.0, return_mult=1.0, **kwargs):
+    def __init__(self, retest, preart_ltfu=0.25, rel_retest=1.0, link_mult=1.0, return_mult=1.0, **kwargs):
         super().__init__(art_initiation=ss.bernoulli(p=1.0), **kwargs)  # This class decides who starts
         self.define_pars(**{f'u_{k}': ss.random() for k in ('drop', 'back', 'dx', 'ltfu', 'pre', 'retest')})
         self.define_states(
@@ -176,6 +178,8 @@ class ARTCascade(sti.ART):
             ss.BoolState('in_preart', label='In pre-ART care'),
         )
         self.retest = retest
+        self.preart_ltfu = preart_ltfu
+        self.rel_retest = rel_retest
         self.link_mult = link_mult
         self.return_mult = return_mult
         return
@@ -239,7 +243,7 @@ class ARTCascade(sti.ART):
 
         # 3. Pre-ART: loss to follow-up, and starting once eligible
         pre = (self.in_preart & hiv.diagnosed & ~hiv.on_art).uids
-        ltfu = self.pick(self.pars.u_ltfu, pre, 1 - 0.75 ** (self.t.dt_year / 0.5))
+        ltfu = self.pick(self.pars.u_ltfu, pre, 1 - (1 - self.preart_ltfu) ** (self.t.dt_year / 0.5))
         self.in_preart[ltfu] = False
         pre = pre.remove(ltfu)
         start_pre = self.pick(self.pars.u_pre, pre[elig[pre]], link_mult)
@@ -254,6 +258,8 @@ class ARTCascade(sti.ART):
             yrs, p_f, p_m = self.retest
             annual = np.where(sim.people.female[pool], np.interp(year, yrs, p_f), np.interp(year, yrs, p_m))
             p_test = 1 - (1 - annual) ** self.t.dt_year
+            if not treat_all:
+                p_test = np.minimum(p_test * self.rel_retest, 1.0)
             mult = np.where(hiv.art_naive[pool], link_mult, return_mult)
             u = self.pars.u_retest.rvs(pool)
             if treat_all:
@@ -284,6 +290,7 @@ def make_art(pars, changes, use_zimphia2020=False):
     vls = pd.DataFrame([dict(Year=y, AgeBin='[0,100)', Gender=g, p_vls=v)
                         for y, (m, f) in vls_points.items() for g, v in (('m', m), ('f', f))])
     return ARTCascade(retest=(years, np.clip(gp, 0, 1), np.clip(gp * pars['rel_test_m'], 0, 1)),
+                      preart_ltfu=pars['preart_ltfu'], rel_retest=pars['rel_retest'],
                       link_mult=changes.get('art_link', 1.0), return_mult=changes.get('art_return', 1.0),
                       vls_coverage=vls)
 

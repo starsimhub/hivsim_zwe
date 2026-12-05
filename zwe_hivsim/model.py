@@ -17,7 +17,8 @@ How EMOD's pair-formation structure maps onto stisim's StructuredSexual network:
     defaults) and sex work is the separate FSW/client layer.
   - MARITAL / INFORMAL / TRANSITORY relationships -> stable / casual /
     one-off partnerships, which stisim forms by the partners' risk groups.
-    Condom use per act follows EMOD's per-type curves (make_data.make_condoms).
+    Condom use per act follows EMOD's per-type curves (condom_data), with
+    their Max and Mid calibrated as in EMOD.
   - COMMERCIAL -> the sex-work layer: 12.5% of women ever sex workers and
     19.5% of men ever clients (EMOD's campaign), with EMOD's timing.
   - Coital acts, coital dilution and EMOD's age-bin joint-probability matrices
@@ -62,6 +63,16 @@ PARS = dict(
     test_mid=2010.4,       # EMOD "HCT Uptake Post Debut Mid" (calibrated by EMOD, 2010.4)
     test_boost_2016=1.5,   # EMOD "Consider increased testing uptake (after 2016?)": an assumption, EMOD re-offers uptake
     rel_test_m=0.7,        # Men's testing relative to women's (EMOD: 1, with ANC on top for women)
+    # HIV mortality (calibration iteration 3: AIDS deaths were about a third of UNAIDS's)
+    rel_death=1.0,         # Multiplies stisim's CD4-stratified HIV death rates, off and on ART (EMOD: its own Weibull survival)
+    # Condom use per act: EMOD's calibrated Max and Mid for each relationship type (data/condom_curves.csv;
+    # Rate stays at EMOD's best, COMMERCIAL is fixed as in EMOD). Starting values: EMOD's best-likelihood set
+    condom_max_marital=0.2932, condom_mid_marital=1991.50,
+    condom_max_informal=0.2806, condom_mid_informal=2006.14,
+    condom_max_transitory=0.0257, condom_mid_transitory=1990.00,
+    # Care before Treat All (calibration iteration 3: ART too low from 2010)
+    preart_ltfu=0.25,      # Loss to follow-up per 182 days in pre-ART (EMOD "OnPreART: state 1", 0.25)
+    rel_retest=1.0,        # Diagnosed people out of care re-present for staging at rel_retest x the general test rate, before 2016.5 (EMOD: 1)
 )
 
 BOUNDS = dict(
@@ -79,8 +90,15 @@ BOUNDS = dict(
     test_max=(0.1, 0.6),
     test_mid=(2004.0, 2014.0),
     rel_test_m=(0.3, 1.2),
+    rel_death=(0.5, 3.0),
+    # Condom ranges: EMOD's ingest form (Model Parameters sheet)
+    condom_max_marital=(0.0, 0.4), condom_mid_marital=(1990.0, 2010.0),
+    condom_max_informal=(0.0, 0.4), condom_mid_informal=(1990.0, 2010.0),
+    condom_max_transitory=(0.0, 0.5), condom_mid_transitory=(1990.0, 2010.0),
+    preart_ltfu=(0.02, 0.5),
+    rel_retest=(0.5, 10.0),
 )
-LOG_SCALE = {'beta_m2f', 's_f_young', 'rel_init_prev', 'f1_conc', 'm1_conc'}
+LOG_SCALE = {'beta_m2f', 's_f_young', 'rel_init_prev', 'f1_conc', 'm1_conc', 'rel_death', 'rel_retest'}
 
 
 def load_pars(path=CALIBRATED):
@@ -91,6 +109,28 @@ def load_pars(path=CALIBRATED):
     else:
         print(f'Note: {Path(path).name} not found; using the uncalibrated starting values in model.PARS')
     return pars
+
+
+def condom_data(p):
+    """Condom use per act by risk-group pairing and year, from EMOD's curves by relationship type.
+
+    StructuredSexual sets condom use by the partners' risk groups, so each
+    pairing takes the curve of the relationship type it mostly forms: low-low
+    (0,0) -> MARITAL; pairs of low/medium -> INFORMAL; any high-risk partner ->
+    TRANSITORY; sex work -> COMMERCIAL.
+    """
+    curves = pd.read_csv(DATA / 'condom_curves.csv').set_index('type')
+    for rel in ('marital', 'informal', 'transitory'):
+        curves.loc[rel.upper(), ['hi', 'mid']] = p[f'condom_max_{rel}'], p[f'condom_mid_{rel}']
+    pairs = {'(0,0)': 'MARITAL', '(0,1)': 'INFORMAL', '(1,0)': 'INFORMAL', '(1,1)': 'INFORMAL',
+             '(0,2)': 'TRANSITORY', '(2,0)': 'TRANSITORY', '(1,2)': 'TRANSITORY', '(2,1)': 'TRANSITORY',
+             '(2,2)': 'TRANSITORY', '(fsw,client)': 'COMMERCIAL'}
+    years = np.arange(START, STOP + 5)
+    rows = []
+    for pair, rel in pairs.items():
+        c = curves.loc[rel]
+        rows.append(dict(partnership=pair, **dict(zip(years.astype(str), zi.logistic(years, c.lo, c.hi, c.mid, c.rate).round(4)))))
+    return pd.DataFrame(rows)
 
 
 def make_network(p):
@@ -107,7 +147,7 @@ def make_network(p):
         # is eligibility for EMOD's age-binned pair formation, which starts at 17.5.)
         debut_f=ss.lognormal(18.9, 2.3),
         debut_m=ss.lognormal(20.0, 2.8),
-        condom_data=pd.read_csv(DATA / 'condom_use.csv'),
+        condom_data=condom_data(p),
         # Sex work, EMOD campaign: 12.5% of women at debut will ever sell sex, starting 0-5 years after
         # debut, for a Weibull(lambda 2215 d, kappa 3.3) ~5.4 years; 19.5% of men will ever be clients,
         # starting 0-10 years after debut, for 2-30 years
@@ -124,6 +164,7 @@ def make_hiv(p):
     """HIV with EMOD's natural-history multipliers where they differ from stisim's."""
     return sti.HIV(
         beta_m2f=p['beta_m2f'],
+        rel_death=p['rel_death'],
         rel_beta_f2m=p['rel_beta_f2m'],
         rel_sus_age=[(15, 25, 'f', p['s_f_young']), (25, 50, 'f', 1.0), (15, 50, 'm', 1.0)],
         eff_condom=0.8,  # EMOD Condom_Transmission_Blocking_Probability
