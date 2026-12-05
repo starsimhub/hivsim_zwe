@@ -110,7 +110,42 @@ def make_demography():
     ind = ind[ind.Time.between(START_YEAR, 2040)]
     mig = pd.DataFrame(dict(Time=ind.Time, Sex='Both sexes', AgeStart=0, Value=ind.NetMigrations * 1e3))
     save(mig, OUT / 'zimbabwe_migration.csv')
+    save(migration_age_profile(long, deaths_all), OUT / 'migration_age_profile.csv')
     return
+
+
+def migration_age_profile(pop, deaths, windows=(2000, 2005, 2010, 2015)):
+    """Who emigrates: net migration per 1,000 per year by sex and 5-year age, back-calculated from WPP 2024.
+
+    Residual method: for each 5-year window, a cohort's net migrants are its WPP
+    population at the end minus its population at the start times its survival
+    (WPP all-cause death probabilities, averaged over the cohort's two age bands
+    and interpolated between the 10-yearly anchors). Summed over 2000-2020 and
+    assigned to the cohort's age band at the end. model.AgeMigration draws
+    emigrants in proportion to the emigration rate (`weight`); bands with net
+    immigration (45+, partly survival error from the coarse mortality anchors)
+    get weight 0, and 0-4 takes the 5-9 rate (children leave with parents).
+    """
+    deaths = deaths.assign(sex=deaths.Sex.str[0].str.lower())
+
+    def q(year, sex, a):  # Annual death probability; the 0-4 band uses ages 1-4
+        d = deaths[(deaths.sex == sex) & (deaths.AgeStart == max(a, 1))]
+        return np.interp(year, d.Time, d.Value)
+
+    rows = []
+    for t0 in windows:
+        for sex in 'mf':
+            p0 = pop[(pop.year == t0) & (pop.sex == sex)].set_index('age_low')['pop']
+            p1 = pop[(pop.year == t0 + 5) & (pop.sex == sex)].set_index('age_low')['pop']
+            for a in range(0, 75, 5):
+                surv = np.prod([1 - (q(t0 + k, sex, a) + q(t0 + k, sex, a + 5)) / 2 for k in range(5)])
+                rows.append(dict(sex=sex, age_low=a + 5, net=p1[a + 5] - p0[a] * surv, pop=(p0[a] + p1[a + 5]) / 2))
+    g = pd.DataFrame(rows).groupby(['sex', 'age_low'], as_index=False)[['net', 'pop']].sum()
+    g['rate'] = 1e3 * g.net / g['pop'] / 5
+    under5 = g[g.age_low == 5].assign(age_low=0)
+    g = pd.concat([under5, g]).sort_values(['sex', 'age_low'])
+    g['weight'] = (-g.rate).clip(lower=0)
+    return g[['sex', 'age_low', 'rate', 'weight']].round(3)
 
 
 # %% Programme data (model inputs)
@@ -164,7 +199,42 @@ def make_vmmc():
     n = pd.concat([n, pd.Series({2020: 82_060, 2021: 151_037, 2024: 114_769})]).sort_index()
     n = n.reindex(range(n.index.min(), 2025)).interpolate().round()
     save(pd.DataFrame(dict(year=n.index, n_vmmc=n.values)), OUT / 'vmmc_annual.csv')
+    save(vmmc_age_shares(), OUT / 'vmmc_age_shares.csv')
     return
+
+
+def vmmc_age_shares(last_year=2040):
+    """Share of each year's VMMCs by client age (5-year bands 10-14 ... 50-54), 2009-`last_year`.
+
+    2009-2014: national counts by age (MoHCC, via Kripke et al. 2016 S1 Table;
+    its 30-49 split is Malawi's, its 50+ goes in 50-54). 2018-2021: PEPFAR-
+    supported VMMCs by age (Peck et al. 2023 Table 1), US fiscal years labelled
+    by the calendar year they end in; their 25+ is split as the 2014 national
+    counts were. 2015-2017: linear between 2014 and 2018. 2022 on: FY2021, the
+    first full year of the 2020 minimum age of 15.
+    """
+    bands = list(range(10, 55, 5))
+    rows = read_xlsx_rows(RAW / 'vmmc' / 'kripke2016_s1_vmmc_by_age_zwe.xlsx')
+    kripke = {int(r[1]): np.array(r[2:11], dtype=float) for r in rows[1:] if r[1] is not None}
+    shares = {y: n / n.sum() for y, n in kripke.items()}
+
+    over25 = kripke[2014][3:] / kripke[2014][3:].sum()  # 2014 split of ages 25+
+    peck = pd.read_csv(RAW / 'vmmc' / 'peck2023_table1_zwe.csv').pivot(index='fiscal_year', columns='age', values='pct') / 100
+    for y, r in peck.iterrows():
+        s = np.concatenate([[r['10-14'], r['15-19'], r['20-24']], r['25+'] * over25])
+        shares[int(y)] = s / s.sum()
+
+    table = pd.DataFrame(shares, index=bands).T.reindex(range(2009, last_year + 1))
+    table.loc[2015:2017] = np.nan
+    table = table.interpolate(limit_area='inside').ffill()
+    out = table.rename_axis('year').reset_index().melt(id_vars='year', var_name='age_low', value_name='share')
+    return out.sort_values(['year', 'age_low']).round(4)
+
+
+def read_xlsx_rows(path):
+    """Rows of the first sheet of an .xlsx, as tuples, with empty rows dropped."""
+    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
+    return [r for r in ws.iter_rows(values_only=True) if any(c is not None for c in r)]
 
 
 def make_prep():

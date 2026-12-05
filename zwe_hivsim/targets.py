@@ -13,8 +13,12 @@ weighted sum. One more channel, 'tests', is a one-sided floor: HIV tests in
 2024 should not fall below TESTS_FLOOR (project README goal 1.1.12: PEPFAR's
 1.46M tests in 2024 count PEPFAR-supported sites only, so they are a lower
 bound on national testing; the floor is 1.36M). It adds nothing at or above
-the floor. ZIMPHIA 2020 is never fitted (holdout); the 90-90-90 and
-circumcision are reported but not fitted.
+the floor. A last channel, 'unaids', is a weak target on the epidemic before
+the first survey: UNAIDS all-ages prevalence 1990-2004 (Spectrum estimates, not
+data), with a 15% relative SD, so that the surveys (from late 2005) are not the
+only constraint on the size and timing of the peak (README goal 1.1.8).
+ZIMPHIA 2020 is never fitted (holdout); the 90-90-90 and circumcision are
+reported but not fitted.
 """
 
 from pathlib import Path
@@ -23,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 TARGETS = Path(__file__).resolve().parent / 'data' / 'targets'
-WEIGHTS = dict(prevalence=0.75, onart=0.10, population=0.10, incidence=0.05, tests=0.10)
+WEIGHTS = dict(prevalence=0.75, onart=0.10, population=0.10, incidence=0.05, tests=0.10, unaids=0.10)
 DISC_STRATUM = 0.02  # Model-discrepancy allowance added to the survey SE, 5-year prevalence strata
 DISC_AGG = 0.01      # ... aggregates (e.g. 15-49)
 DISC_INC = 0.05      # ... incidence, in percentage points
@@ -32,6 +36,8 @@ REL_SD_POP = 0.05    # Population, 2010 by sex and 5-year age 0-64 (WPP 2024)
 TESTS_FLOOR = 1_360_000  # HIV tests in 2024, lower bound (README goal 1.1.12)
 REL_SD_TESTS = 0.05      # z = shortfall / (5% of the floor)
 TEST_MODULES = ('testing_f', 'testing_m', 'testing_symptomatic', 'testing_anc')
+UNAIDS_YEARS = (1990, 2004)  # Before the first survey (DHS 2005-06)
+REL_SD_UNAIDS = 0.15         # Weak: UNAIDS estimates are model output, not data
 
 
 def load(name):
@@ -143,6 +149,13 @@ def compare(df):
         add(channel='population', survey='WPP 2024', year=2010.5, sex=t.sex, age=f'{t.age_low}-{t.age_low + 4}',
             data=t.pop, lb=t.pop * (1 - 2 * REL_SD_POP), ub=t.pop * (1 + 2 * REL_SD_POP),
             model=at(pop(df, t.sex, t.age_low, t.age_low + 5), 2010.5), sigma=REL_SD_POP * t.pop, fit=True)
+
+    # UNAIDS all-ages prevalence before the first survey: a weak target (model estimates, not data)
+    u = load('unaids_reference').dropna(subset=['prevalence'])
+    for t in u[u.year.between(*UNAIDS_YEARS)].itertuples():
+        add(channel='unaids', survey='UNAIDS estimate', year=t.year + 0.5, sex='both', age='all', data=t.prevalence,
+            lb=t.prevalence * (1 - 2 * REL_SD_UNAIDS), ub=t.prevalence * (1 + 2 * REL_SD_UNAIDS),
+            model=at(prevalence(df, 'both', 0, 100), t.year + 0.5), sigma=REL_SD_UNAIDS * t.prevalence, fit=True)
 
     # HIV tests in 2024: a floor, not a point target
     n_tests = tests(df)

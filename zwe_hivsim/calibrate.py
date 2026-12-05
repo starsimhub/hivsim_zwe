@@ -90,7 +90,7 @@ def main():
         best = min(records, key=lambda d: d['loss'])
         print(f"trials {len(study.trials):4d}  {time.time() - t0:6.0f}s  best loss {best['loss']:.2f} "
               f"(prev {best['loss_prevalence']:.2f}, onart {best['loss_onart']:.2f}, pop {best['loss_population']:.2f}, "
-              f"inc {best['loss_incidence']:.2f}, tests {best['loss_tests']:.2f}; prevalence MAE {best['mae_prev_fit']:.3f})", flush=True)
+              f"inc {best['loss_incidence']:.2f}, tests {best['loss_tests']:.2f}, unaids {best['loss_unaids']:.2f}; prevalence MAE {best['mae_prev_fit']:.3f})", flush=True)
         pd.DataFrame(records).to_csv(out / 'search.csv', index=False)  # Saved as it goes
     search = pd.DataFrame(records)
 
@@ -114,7 +114,7 @@ def main():
         sc.savejson(model.CALIBRATED, result)
         print(f'Wrote {model.CALIBRATED.relative_to(HERE)}')
     with pd.option_context('display.width', 250, 'display.float_format', '{:.4g}'.format):
-        cols = NAMES + ['loss', 'loss_prevalence', 'loss_onart', 'loss_population', 'loss_incidence', 'loss_tests',
+        cols = NAMES + ['loss', 'loss_prevalence', 'loss_onart', 'loss_population', 'loss_incidence', 'loss_tests', 'loss_unaids',
                         'mae_prev_fit', 'n_within_ci_fit', 'mae_prev_holdout']
         print('\nFinal re-runs (pid 19999 = starting values):')
         print(fin.sort_values('loss')[['pid'] + cols].to_string(index=False))

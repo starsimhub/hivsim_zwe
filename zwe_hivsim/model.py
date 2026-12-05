@@ -27,6 +27,7 @@ How EMOD's pair-formation structure maps onto stisim's StructuredSexual network:
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import sciris as sc
 import starsim as ss
@@ -64,10 +65,10 @@ PARS = dict(
 )
 
 BOUNDS = dict(
-    beta_m2f=(0.003, 0.03),
+    beta_m2f=(0.002, 0.03),       # Lower bound 0.003 -> 0.002: the first search ended at it
     rel_beta_f2m=(0.25, 1.0),
     s_f_young=(0.8, 3.0),
-    rel_init_prev=(0.2, 5.0),
+    rel_init_prev=(0.2, 10.0),    # Upper 5 -> 10: the first search ended near it; the UNAIDS pre-2005 target asks for an earlier, larger epidemic
     prop_f0=(0.5, 0.9),
     prop_m0=(0.5, 0.9),
     f1_conc=(0.02, 0.5),
@@ -133,6 +134,41 @@ def make_hiv(p):
     )
 
 
+class AgeMigration(sti.Migration):
+    """sti.Migration with migrants drawn by WPP's age and sex profile of net emigration.
+
+    sti.Migration takes the agents with the highest fixed propensity, so its
+    emigrants have the population's age structure; Zimbabwe's 2000-2020
+    emigrants were mostly aged 10-40 (make_data.migration_age_profile). Each
+    step the propensity is redrawn as log(u)/w (Efraimidis-Spirakis weighted
+    sampling), so the top k are k agents drawn with probability proportional to
+    w(sex, age). Immigrants (1980, 1992) are twinned from agents drawn the same way.
+    """
+    def __init__(self, profile, **kwargs):
+        super().__init__(**kwargs)
+        self.define_pars(u_mig=ss.random())
+        w = profile.pivot(index='sex', columns='age_low', values='weight').sort_index(axis=1)
+        self.w_f, self.w_m = w.loc['f'].values, w.loc['m'].values
+
+    def init_migration_propensity(self):
+        ppl = self.sim.people
+        uids = ppl.alive.uids
+        band = np.minimum(ppl.age[uids] // 5, len(self.w_f) - 1).astype(int)
+        w = np.where(ppl.female[uids], self.w_f[band], self.w_m[band])
+        self.migration_propensity[uids] = np.log(self.pars.u_mig.rvs(uids)) / np.maximum(w, 1e-6)
+
+
+class Sim(sti.Sim):
+    """sti.Sim with AgeMigration in place of sti.Migration."""
+    def process_demographics(self):
+        demographics, people, total_pop = super().process_demographics()
+        for i, mod in enumerate(demographics):
+            if type(mod) is sti.Migration:
+                demographics[i] = AgeMigration(profile=pd.read_csv(DATA / 'migration_age_profile.csv'),
+                                               migration_data=mod.migration_data)
+        return demographics, people, total_pop
+
+
 def make_sim(pars=None, scenario='baseline', seed=1, n_agents=N_AGENTS, start=START, stop=STOP,
              analyzers=None, use_zimphia2020=False, verbose=0):
     """Make the Zimbabwe sim.
@@ -152,7 +188,7 @@ def make_sim(pars=None, scenario='baseline', seed=1, n_agents=N_AGENTS, start=ST
         p.update(pars)
     if analyzers is None:
         analyzers = [PopByAgeSex(), CascadeByAgeSex()]
-    sim = sti.Sim(
+    sim = Sim(
         pars=dict(n_agents=n_agents, start=start, stop=stop, rand_seed=seed, verbose=verbose, use_migration=True),
         datafolder=str(DATA) + '/',
         demographics='zimbabwe',

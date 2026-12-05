@@ -10,6 +10,7 @@ PDFs:
     03_cascade_909090.pdf         the conditional 90-90-90 by sex, over time and by age at each survey
     04_interventions.pdf          ART, VMMC and circumcision, PrEP, testing and diagnoses, incidence
     05_demography.pdf             population against UN WPP and the censuses
+    06_incidence_age_sex.pdf      incidence and new infections by age and sex in 2005, 2010, 2015 and 2020
 
 Model lines are the median over seeds with a band from the minimum to the maximum.
 Survey points are filled when they are calibration targets and hollow when held
@@ -205,13 +206,14 @@ def prevalence_adults(res, pdf, uncal):
     for ax, (key, title, func) in zip(axes.flat, specs):
         scenario_lines(ax, res, func, SEX_COLOR['both'], 'Model')
         u = un.dropna(subset=[key])
-        ax.plot(u.year + 0.5, u[key], 'o', color=INK, ms=4, label='UNAIDS estimate (reference, not fitted)')
+        ax.plot(u.year + 0.5, u[key], 'o', color=INK, ms=4, label='UNAIDS estimate (prevalence 1990-2004 weakly fitted)')
         mark_change(ax)
         ax.set(title=title, xlim=(1980, 2036), ylim=(0, None))
         pct(ax) if key == 'prevalence' else millions(ax)
     axes[0, 0].legend(handles=axes[0, 0].get_legend_handles_labels()[0] + scenario_legend_handles())
     page(pdf, fig, 'Against UNAIDS estimates', 'UNAIDS series as bundled with STIsim (1990-2022), plus AIDS deaths for 2019 and 2024 '
-         '(UNDP-Global Fund). These are model estimates themselves (Spectrum), shown for reference only.', uncal)
+         '(UNDP-Global Fund). These are model estimates themselves (Spectrum): only all-ages prevalence 1990-2004 is fitted, '
+         'with a 15% relative SD; the rest is shown for reference.', uncal)
 
 
 def prevalence_age_sex(res, pdf, uncal):
@@ -238,6 +240,57 @@ def prevalence_age_sex(res, pdf, uncal):
     page(pdf, fig, 'HIV prevalence by age and sex at each survey',
          'Model (baseline) at the latest survey midpoint in each row; range over seeds. 2015 shows DHS 2015 and ZIMPHIA 2015-16 '
          '(incl. children 0-14). ZIMPHIA 2020 is the hold-out.', uncal)
+
+
+AGE_YEARS = (2005, 2010, 2015, 2020)
+
+
+def incidence_age_sex(res, pdf, uncal):
+    """Two pages, a row per year (men left, women right): incidence per 100 by age (with ZIMPHIA), then new infections by age."""
+    inc = tg.load('incidence')
+    inc = inc[(inc.age_high - inc.age_low) < 34]  # The age bands, not 15-49
+    ages = np.arange(0, 65, 5)
+    x = ages + 2.5
+    runs = res.runs('baseline')
+
+    specs = [
+        ('Incidence by age and sex', 'Incidence per 100 uninfected per year', lambda df, s, a: tg.incidence_pct(df, s, a, a + 5)),
+        ('New infections by age and sex', 'New infections per year', lambda df, s, a: tg.pop(df, s, a, a + 5, 'new_infections')),
+    ]
+    for title, ylabel, func in specs:
+        fig, axes = plt.subplots(len(AGE_YEARS), 2, figsize=(8.5, 11), sharex=True, sharey=True)
+        for row, yr in zip(axes, AGE_YEARS):
+            for ax, sex in zip(row, ('m', 'f')):
+                m = np.array([[func(df, sex, a).loc[yr] for df in runs] for a in ages])
+                ax.fill_between(x, m.min(axis=1), m.max(axis=1), color=SEX_COLOR[sex], alpha=0.18, lw=0)
+                ax.plot(x, np.median(m, axis=1), color=SEX_COLOR[sex], marker='o', ms=4, label='Model')
+                if func is specs[0][2]:
+                    for t in inc[(inc.sex == sex) & (inc.year.between(yr, yr + 1.5))].itertuples():
+                        ax.plot([t.age_low, t.age_high], [t.inc_pct] * 2, color=SEX_COLOR[sex], lw=1, alpha=0.6)
+                        data_point(ax, (t.age_low + t.age_high) / 2, t.inc_pct, t.lb_pct, t.ub_pct, filled=not t.holdout,
+                                   marker='s', color=SEX_COLOR[sex], label=t.survey + (' (hold-out)' if t.holdout else ' (target)'))
+                elif sex == 'm':  # Mother-to-child infections are not split by sex: noted once per row
+                    mtct = np.median([df.set_index('time').loc[yr, 'hiv.new_infections_mtct'] for df in runs])
+                    ax.text(0.98, 0.95, f'Mother-to-child, both sexes\n(not shown): {mtct / 1e3:.1f}k', transform=ax.transAxes,
+                            ha='right', va='top', fontsize=7, color=MUTED)
+                if func is specs[1][2]:
+                    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f'{v / 1e3:.0f}k'))
+                ax.set(title=f'{SEX_LABEL[sex]}, {yr}', xlim=(0, 65))
+                handles, labels = ax.get_legend_handles_labels()
+                uniq = dict(zip(labels, handles))
+                ax.legend(uniq.values(), uniq.keys(), loc='upper left' if func is specs[1][2] or sex == 'm' else 'upper right', fontsize=7)
+        axes[0, 0].set_ylim(0, 1.05 * max(ax.dataLim.y1 for ax in axes.flat))  # Shared: the whole bands, all years
+        for ax in axes[-1]:
+            ax.set_xlabel('Age')
+        for ax in axes[:, 0]:
+            ax.set_ylabel(ylabel, fontsize=8)
+        note = ('Baseline; calendar-year totals by 5-year age at infection, median of seeds (points on the line) with min-max band. ')
+        if func is specs[0][2]:
+            note += ('ZIMPHIA annual incidence with 95% CI, drawn across its age band: 2015-16 (fieldwork Oct 2015 - Aug 2016) is a target, '
+                     'shown with 2015; 2020 (Nov 2019 - Mar 2020) is the hold-out. Incidence is new infections over the uninfected population.')
+        else:
+            note += 'Infections before birth (mother-to-child) are counted separately, not in the 0-4 band; their total (both sexes) is noted once per row, in the panel for men.'
+        page(pdf, fig, title, note, uncal)
 
 
 CASC = {'diagnosed': 'Diagnosed (of PLHIV)', 'art_given_dx': 'On ART (of diagnosed)', 'vls_given_art': 'Suppressed (of those on ART)'}
@@ -376,7 +429,8 @@ def interventions(res, pdf, uncal):
         pct(ax)
         ax.legend(fontsize=7)
     page(pdf, fig, 'VMMC and circumcision', 'VMMC procedures are an input (EMOD campaign 2009-2019, National AIDS Council 2020-21, '
-         'PEPFAR 2024); circumcision prevalence is an output. Traditional circumcision: 3% of males, decided at entry.', uncal)
+         'PEPFAR 2024), split by client age (MoHCC 2009-14, PEPFAR 2018-21; min. age 15 from 2021); circumcision prevalence '
+         'is an output. Traditional circumcision: 3% of males, decided at entry.', uncal)
 
     # PrEP and testing
     pr = pd.read_csv(DATA / 'prep_initiations.csv')
@@ -455,7 +509,8 @@ def main():
     uncal = not model.CALIBRATED.exists()
     for name, func in (('00_summary', summary), ('01_prevalence_adults', prevalence_adults),
                        ('02_prevalence_age_sex', prevalence_age_sex), ('03_cascade_909090', cascade_909090),
-                       ('04_interventions', interventions), ('05_demography', demography)):
+                       ('04_interventions', interventions), ('05_demography', demography),
+                       ('06_incidence_age_sex', incidence_age_sex)):
         with PdfPages(out / f'{name}.pdf') as pdf:
             func(res, pdf, uncal)
         print(f'  {(out / name).relative_to(HERE)}.pdf')

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import sciris as sc
 import starsim as ss
 import stisim as sti
 from stisim.interventions.utils import top_n_by
@@ -290,17 +291,19 @@ def make_art(pars, changes, use_zimphia2020=False):
 # %% VMMC
 
 class AnnualVMMC(ss.Intervention):
-    """Programme VMMC by number of procedures per year, plus traditional circumcision.
+    """Programme VMMC by number of procedures per year and client age, plus traditional circumcision.
 
     sti.VMMC targets a number (or share) circumcised, a stock. The EMOD campaign
     (NChooser "program VMMCs") and PEPFAR report procedures per year, a flow,
-    so this circumcises a given number per year instead, like EMOD: each year's
-    count (national, divided by pop_scale) is spread evenly over its steps, to
-    uncircumcised HIV-negative males aged 10-49, chosen at random (by a
-    per-agent willingness, drawn once). EMOD's campaign used ages 10-24 (its
+    so this circumcises a given number per year instead, like EMOD. Each year's
+    count (national, divided by pop_scale) is split across 5-year age bands by
+    that year's client age distribution (make_data.vmmc_age_shares: MoHCC
+    2009-2014, PEPFAR 2018-2021) and spread evenly over the year's steps; within
+    a band, uncircumcised HIV-negative males are chosen by a per-agent
+    willingness, drawn once. EMOD's campaign used ages 10-24 (its
     Age_Ranges_Years Max 25), a known error in that model (project README goal
-    1.1.9) that left no medically circumcised men over ~30, where ZIMPHIA finds
-    6-12%; 49 is the upper age of ZIMPHIA's circumcision tables used here.
+    1.1.9); a flat 10-49 range, tried next, spread procedures evenly by age,
+    where Zimbabwe's clients were mostly 10-19 (until the 2020 minimum age of 15).
 
     Traditional circumcision: each male is circumcised traditionally with
     probability p_traditional, decided once when he enters the model (EMOD: at
@@ -309,11 +312,11 @@ class AnnualVMMC(ss.Intervention):
 
     Args:
         annual_n (dict): {year: national VMMC procedures}; years absent get none
-        age_range (tuple): eligible ages [lo, hi)
+        age_shares (DataFrame): year, age_low (5-year bands), share; years absent take the nearest
         p_traditional (float): lifetime probability of traditional circumcision
     """
 
-    def __init__(self, annual_n, age_range=(10, 50), p_traditional=0.03, **kwargs):
+    def __init__(self, annual_n, age_shares, p_traditional=0.03, **kwargs):
         super().__init__(name=kwargs.pop('name', 'vmmc'), **kwargs)
         self.define_pars(p_traditional=ss.bernoulli(p=p_traditional))
         self.define_states(
@@ -321,13 +324,17 @@ class AnnualVMMC(ss.Intervention):
             ss.BoolState('trad_assessed', label='Assessed for traditional circumcision'),
         )
         self.annual_n = {int(y): float(n) for y, n in annual_n.items()}
-        self.age_range = age_range
-        self._carry = 0.0
+        self.shares = age_shares.pivot(index='year', columns='age_low', values='share').sort_index()
+        self.bands = self.shares.columns.values.astype(float)
+        self._carry = np.zeros(len(self.bands))
         return
 
     def init_results(self):
         super().init_results()
-        self.define_results(ss.Result('new_vmmc', dtype=int, kind='flow', label='VMMC procedures'))
+        self.define_results(
+            ss.Result('new_vmmc', dtype=int, kind='flow', label='VMMC procedures'),
+            ss.Result('unmet_vmmc', dtype=int, kind='flow', label='VMMC procedures with no eligible male in the age band'),
+        )
         return
 
     def step(self):
@@ -342,20 +349,26 @@ class AnnualVMMC(ss.Intervention):
             if len(trad):
                 hiv.circumcise(trad, traditional=True)
 
-        # Programme VMMC
+        # Programme VMMC, band by band
         year = int(np.floor(self.t.now('year') + 1e-9))
-        n_float = self.annual_n.get(year, 0.0) / sim.pop_scale * sim.t.dt_year + self._carry
-        n_want = int(n_float)
+        share = self.shares.iloc[sc.findnearest(self.shares.index.values, year)].values
+        n_float = self.annual_n.get(year, 0.0) / sim.pop_scale * sim.t.dt_year * share + self._carry
+        n_want = n_float.astype(int)
         self._carry = n_float - n_want
-        n_new = 0
-        if n_want > 0:
-            lo, hi = self.age_range
-            elig = (ppl.male & ppl.alive & (ppl.age >= lo) & (ppl.age < hi) & ~hiv.circumcised & ~hiv.infected).uids
-            if len(elig):
-                new = top_n_by(elig, self.willingness[elig], n_want)
+        n_new = n_unmet = 0
+        if n_want.any():
+            elig = (ppl.male & ppl.alive & ~hiv.circumcised & ~hiv.infected).uids
+            age = ppl.age[elig]
+            for lo, n in zip(self.bands, n_want):
+                if n == 0:
+                    continue
+                in_band = elig[(age >= lo) & (age < lo + 5)]
+                new = top_n_by(in_band, self.willingness[in_band], n)
                 hiv.circumcise(new)
-                n_new = len(new)
+                n_new += len(new)
+                n_unmet += n - len(new)
         self.results['new_vmmc'][self.ti] = n_new
+        self.results['unmet_vmmc'][self.ti] = n_unmet
         return
 
 
@@ -365,7 +378,7 @@ def make_vmmc(changes):
     for y in range(d.year.max() + 1, 2041):  # Baseline: hold the last year's count
         annual[y] = annual[d.year.max()]
     annual = {y: n * float(scenario_multiplier(changes, 'vmmc', [y])[0]) for y, n in annual.items()}
-    return AnnualVMMC(annual)
+    return AnnualVMMC(annual, age_shares=pd.read_csv(f'{DATA}/vmmc_age_shares.csv'))
 
 
 # %% PrEP
